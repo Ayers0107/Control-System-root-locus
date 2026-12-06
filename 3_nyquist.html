@@ -1,0 +1,1274 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>控制系統小考 #3 — 根軌跡與 Nyquist 圖互動視覺化</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Noto+Sans+TC:wght@400;500;700&display=swap" rel="stylesheet">
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    fontFamily: {
+                        sans: ['"Noto Sans TC"', 'Inter', 'sans-serif'],
+                        mono: ['"JetBrains Mono"', 'monospace'],
+                    }
+                }
+            }
+        }
+    </script>
+    <style>
+        body {
+            background-color: #0b1120;
+            color: #e2e8f0;
+        }
+        /* 自訂滑桿樣式 */
+        input[type="range"] {
+            -webkit-appearance: none;
+            background: transparent;
+        }
+        input[type="range"]::-webkit-slider-runnable-track {
+            height: 6px;
+            border-radius: 999px;
+            background: #1e293b;
+            border: 1px solid #334155;
+        }
+        input[type="range"]::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            height: 18px;
+            width: 18px;
+            border-radius: 50%;
+            background: #38bdf8;
+            cursor: pointer;
+            margin-top: -7px;
+            box-shadow: 0 0 10px rgba(56, 189, 248, 0.5);
+            transition: transform 0.1s ease;
+        }
+        input[type="range"]::-webkit-slider-thumb:hover {
+            transform: scale(1.15);
+            background: #7dd3fc;
+        }
+        canvas {
+            display: block;
+            width: 100%;
+            height: 100%;
+            touch-action: none;
+        }
+        .math-pill {
+            font-family: 'JetBrains Mono', monospace;
+            background: rgba(30, 41, 59, 0.85);
+            border: 1px solid rgba(71, 85, 105, 0.6);
+            padding: 2px 7px;
+            border-radius: 6px;
+            font-size: 0.85em;
+            color: #7dd3fc;
+        }
+    </style>
+</head>
+<body class="min-h-screen flex flex-col antialiased selection:bg-sky-500/30 selection:text-sky-200">
+
+    <!-- 頂部導覽列 -->
+    <header class="border-b border-slate-800 bg-slate-900/90 backdrop-blur-md sticky top-0 z-30">
+        <div class="max-w-7xl mx-auto px-4 sm:px-6 py-3 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
+            <div class="flex items-center gap-3">
+                <div class="w-9 h-9 rounded-xl bg-sky-500/15 border border-sky-400/30 flex items-center justify-center text-sky-400 font-mono font-bold text-lg shadow-inner">
+                    s
+                </div>
+                <div>
+                    <h1 class="text-base sm:text-lg font-bold text-slate-100 tracking-tight">控制系統小考 #3 考古題圖解實驗室</h1>
+                    <p class="text-xs text-slate-400">107 – 109 學年度（5 題根軌跡 Root Locus ＋ 1 題 Nyquist 圖與穩定性分析）</p>
+                </div>
+            </div>
+
+            <!-- 題目切換分頁 -->
+            <nav id="problemTabs" class="flex flex-wrap gap-1.5" aria-label="考古題分頁">
+                <!-- 由 JS 動態生成 -->
+            </nav>
+        </div>
+    </header>
+
+    <!-- 主內容區 -->
+    <main class="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-5 grid grid-cols-1 lg:grid-cols-12 gap-5">
+
+        <!-- 左側：互動畫布區 (8 欄) -->
+        <section class="lg:col-span-8 flex flex-col gap-4">
+            <!-- 題目標題與方程式卡片 -->
+            <div class="bg-slate-900/80 border border-slate-800 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-lg">
+                <div>
+                    <div class="flex items-center gap-2 mb-1">
+                        <span id="badgeYear" class="px-2.5 py-0.5 text-xs font-semibold rounded-full bg-sky-500/20 text-sky-300 border border-sky-500/30">109 Q1</span>
+                        <span id="badgeType" class="px-2.5 py-0.5 text-xs font-medium rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">根軌跡 Root Locus</span>
+                    </div>
+                    <h2 id="probTitle" class="text-base sm:text-lg font-bold text-white">題目載入中...</h2>
+                </div>
+                <div id="probEquation" class="font-mono text-sm sm:text-base bg-slate-950/90 border border-slate-800 px-4 py-2.5 rounded-xl text-amber-300 shadow-inner overflow-x-auto whitespace-nowrap">
+                    G(s)H(s)
+                </div>
+            </div>
+
+            <!-- 畫布容器 -->
+            <div class="relative bg-slate-950 border border-slate-800 rounded-2xl overflow-hidden shadow-2xl flex-1 min-h-[420px] sm:min-h-[500px]" id="canvasWrapper">
+                <canvas id="plotCanvas"></canvas>
+
+                <!-- 左上角即時座標與圖例懸浮窗 -->
+                <div class="absolute top-3 left-3 bg-slate-900/85 backdrop-blur-md border border-slate-800/90 rounded-xl p-2.5 text-xs space-y-1.5 pointer-events-none select-none shadow-md">
+                    <div class="font-semibold text-slate-300 border-b border-slate-800 pb-1 mb-1">圖例說明</div>
+                    <div id="legendContent" class="space-y-1 text-slate-300">
+                        <!-- 由 JS 動態填入 -->
+                    </div>
+                </div>
+
+                <!-- 右下角縮放與重置按鈕 -->
+                <div class="absolute bottom-3 right-3 flex items-center gap-1.5 bg-slate-900/90 backdrop-blur border border-slate-800 rounded-xl p-1.5 shadow-md">
+                    <button id="btnZoomIn" title="放大" class="w-8 h-8 rounded-lg hover:bg-slate-800 text-slate-300 flex items-center justify-center font-mono text-base transition">+</button>
+                    <button id="btnZoomOut" title="縮小" class="w-8 h-8 rounded-lg hover:bg-slate-800 text-slate-300 flex items-center justify-center font-mono text-base transition">−</button>
+                    <button id="btnResetView" title="重設視角" class="px-2.5 h-8 rounded-lg hover:bg-slate-800 text-xs text-slate-300 font-medium transition">重設視角</button>
+                </div>
+            </div>
+
+            <!-- 互動控制列：增益 K 滑桿與圖層顯示開關 -->
+            <div class="bg-slate-900/80 border border-slate-800 rounded-2xl p-4 space-y-4 shadow-lg">
+                <!-- 增益 K 控制 -->
+                <div class="flex flex-col sm:flex-row sm:items-center gap-3">
+                    <div class="flex items-center justify-between sm:justify-start gap-3 min-w-[200px]">
+                        <label for="sliderK" class="text-sm font-semibold text-slate-200">增益 <span class="font-mono text-sky-400">K</span> 值：</label>
+                        <span id="valK" class="font-mono text-sm font-bold text-amber-300 bg-slate-950 border border-slate-800 px-2.5 py-1 rounded-lg min-w-[82px] text-center">1.00</span>
+                    </div>
+                    <input id="sliderK" type="range" min="0" max="1000" value="150" class="flex-1">
+                    <div class="flex gap-1.5">
+                        <button id="btnKZero" class="px-2.5 py-1.5 text-xs rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 font-mono transition">K=0</button>
+                        <button id="btnKCrit" class="px-2.5 py-1.5 text-xs rounded-lg bg-sky-500/20 hover:bg-sky-500/30 text-sky-300 border border-sky-500/30 font-medium transition">跳至臨界點</button>
+                    </div>
+                </div>
+
+                <!-- 109 Q1 專屬參數調整滑桿 (a 與 b) -->
+                <div id="customParamBox" class="hidden pt-3 border-t border-slate-800/80 grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div class="flex items-center gap-3">
+                        <label for="sliderA" class="text-xs font-medium text-slate-300 whitespace-nowrap">極點 <span class="font-mono text-rose-400">-a</span> (a):</label>
+                        <input id="sliderA" type="range" min="0.5" max="3.5" step="0.1" value="1.0" class="flex-1">
+                        <span id="valA" class="font-mono text-xs text-rose-300 bg-slate-950 px-2 py-1 rounded border border-slate-800 w-12 text-center">1.0</span>
+                    </div>
+                    <div class="flex items-center gap-3">
+                        <label for="sliderB" class="text-xs font-medium text-slate-300 whitespace-nowrap">零點 <span class="font-mono text-emerald-400">-b</span> (b > a):</label>
+                        <input id="sliderB" type="range" min="1.5" max="6.5" step="0.1" value="4.0" class="flex-1">
+                        <span id="valB" class="font-mono text-xs text-emerald-300 bg-slate-950 px-2 py-1 rounded border border-slate-800 w-12 text-center">4.0</span>
+                    </div>
+                </div>
+
+                <!-- 圖層顯示開關 -->
+                <div class="pt-3 border-t border-slate-800/80 flex flex-wrap items-center gap-x-5 gap-y-2 text-xs">
+                    <span class="text-slate-400 font-medium">顯示圖層：</span>
+                    <label class="inline-flex items-center gap-2 cursor-pointer select-none text-slate-200">
+                        <input id="chkAsymptotes" type="checkbox" checked class="rounded border-slate-700 bg-slate-950 text-sky-500 focus:ring-sky-500/40">
+                        <span>漸近線 / 輔助線</span>
+                    </label>
+                    <label class="inline-flex items-center gap-2 cursor-pointer select-none text-slate-200">
+                        <input id="chkBreakPoints" type="checkbox" checked class="rounded border-slate-700 bg-slate-950 text-sky-500 focus:ring-sky-500/40">
+                        <span>分離 / 匯合 / 交虛軸點</span>
+                    </label>
+                    <label class="inline-flex items-center gap-2 cursor-pointer select-none text-slate-200">
+                        <input id="chkAngles" type="checkbox" checked class="rounded border-slate-700 bg-slate-950 text-sky-500 focus:ring-sky-500/40">
+                        <span>出發角 / 角度標註</span>
+                    </label>
+                    <label class="inline-flex items-center gap-2 cursor-pointer select-none text-slate-200">
+                        <input id="chkLivePoles" type="checkbox" checked class="rounded border-slate-700 bg-slate-950 text-sky-500 focus:ring-sky-500/40">
+                        <span>即時閉迴路極點位置</span>
+                    </label>
+                </div>
+            </div>
+        </section>
+
+        <!-- 右側：數學參數與解析面板 (4 欄) -->
+        <aside class="lg:col-span-4 flex flex-col gap-4">
+            <!-- 即時閉迴路根 / Nyquist 讀數 -->
+            <div class="bg-slate-900/90 border border-slate-800 rounded-2xl p-4 shadow-lg">
+                <h3 class="text-xs font-bold uppercase tracking-wider text-sky-400 mb-2.5 flex items-center gap-2">
+                    <span class="w-2 h-2 rounded-full bg-sky-400 animate-pulse"></span>
+                    當前增益 K 對應狀態
+                </h3>
+                <div id="liveRootsList" class="space-y-1.5 font-mono text-xs text-slate-200 bg-slate-950/90 border border-slate-800/90 rounded-xl p-3">
+                    <!-- 動態更新 -->
+                </div>
+            </div>
+
+            <!-- 考試標準解題參數卡 -->
+            <div class="bg-slate-900/90 border border-slate-800 rounded-2xl p-4 shadow-lg flex-1 flex flex-col justify-between space-y-4">
+                <div class="space-y-3.5">
+                    <h3 class="text-sm font-bold text-white border-b border-slate-800 pb-2">考場關鍵參數與作圖重點</h3>
+                    <div id="mathDetails" class="space-y-3 text-sm text-slate-300 leading-relaxed">
+                        <!-- 由 JS 動態生成 -->
+                    </div>
+                </div>
+
+                <!-- 穩定性總結框 -->
+                <div id="stabilityBox" class="p-3.5 rounded-xl bg-slate-950 border border-slate-800 text-xs leading-relaxed">
+                    <!-- 由 JS 動態生成 -->
+                </div>
+            </div>
+        </aside>
+    </main>
+
+    <script>
+        /**
+         * 控制系統小考 #3 互動視覺化引擎
+         * 包含複數運算、Durand-Kerner 多項式全根求解器（用於精準追蹤任意階數閉迴路極點）
+         * 以及 HTML5 Canvas 高解析度幾何繪圖
+         */
+
+        // ==========================================
+        // 1. 複數運算與多項式求根工具
+        // ==========================================
+        class Complex {
+            constructor(re, im = 0) {
+                this.re = re;
+                this.im = im;
+            }
+            add(c) { return new Complex(this.re + c.re, this.im + c.im); }
+            sub(c) { return new Complex(this.re - c.re, this.im - c.im); }
+            mul(c) { return new Complex(this.re * c.re - this.im * c.im, this.re * c.im + this.im * c.re); }
+            div(c) {
+                const denom = c.re * c.re + c.im * c.im;
+                if (denom < 1e-18) return new Complex(0, 0);
+                return new Complex((this.re * c.re + this.im * c.im) / denom, (this.im * c.re - this.re * c.im) / denom);
+            }
+            abs() { return Math.hypot(this.re, this.im); }
+            argDeg() { return Math.atan2(this.im, this.re) * 180 / Math.PI; }
+            format(digits = 3) {
+                const r = Math.abs(this.re) < 1e-4 ? 0 : this.re;
+                const i = Math.abs(this.im) < 1e-4 ? 0 : this.im;
+                if (i === 0) return r.toFixed(digits);
+                const sign = i >= 0 ? '+' : '-';
+                return `${r.toFixed(digits)} ${sign} j${Math.abs(i).toFixed(digits)}`;
+            }
+        }
+
+        // 多項式求值：coeffs 為降冪排列 [a_n, a_{n-1}, ..., a_0]
+        function evalPoly(coeffs, z) {
+            let res = new Complex(coeffs[0], 0);
+            for (let i = 1; i < coeffs.length; i++) {
+                res = res.mul(z).add(new Complex(coeffs[i], 0));
+            }
+            return res;
+        }
+
+        // Durand-Kerner 演算法求多項式全部複數根
+        function solvePolynomialRoots(coeffs) {
+            const n = coeffs.length - 1;
+            if (n <= 0) return [];
+            const lead = coeffs[0];
+            const norm = coeffs.map(c => c / lead);
+
+            // 初始化分布在不同相位的初始猜測點
+            let roots = [];
+            for (let i = 0; i < n; i++) {
+                const angle = (2 * Math.PI * i) / n + 0.37;
+                const radius = 1.3 + 0.2 * i;
+                roots.push(new Complex(radius * Math.cos(angle), radius * Math.sin(angle)));
+            }
+
+            for (let iter = 0; iter < 80; iter++) {
+                let maxDiff = 0;
+                for (let i = 0; i < n; i++) {
+                    let prod = new Complex(1, 0);
+                    for (let j = 0; j < n; j++) {
+                        if (i !== j) {
+                            prod = prod.mul(roots[i].sub(roots[j]));
+                        }
+                    }
+                    const delta = evalPoly(norm, roots[i]).div(prod);
+                    roots[i] = roots[i].sub(delta);
+                    maxDiff = Math.max(maxDiff, delta.abs());
+                }
+                if (maxDiff < 1e-9) break;
+            }
+            // 排序以便視覺穩定（先實部降冪、再虛部降冪）
+            roots.sort((a, b) => (Math.abs(a.re - b.re) > 1e-3 ? b.re - a.re : b.im - a.im));
+            return roots;
+        }
+
+        // ==========================================
+        // 2. 六道考古題資料與數學模型定義
+        // ==========================================
+        const state = {
+            currentTab: 0,
+            kSlider: 150, // 0 ~ 1000 非線性映射
+            paramA: 1.0,
+            paramB: 4.0,
+            showAsymptotes: true,
+            showBreakPoints: true,
+            showAngles: true,
+            showLivePoles: true,
+            zoom: 1.0,
+            panX: 0,
+            panY: 0,
+            isDragging: false,
+            dragStartX: 0,
+            dragStartY: 0
+        };
+
+        const problems = [
+            {
+                id: '109-1',
+                tabLabel: '109 Q1',
+                yearBadge: '109 學年度 Q1',
+                typeBadge: '根軌跡 Root Locus',
+                title: '單迴路一零二極系統（經典圓形軌跡）',
+                equation: 'G(s) = K(s + b) / [s(s + a)],   H(s) = 1   (b > a > 0)',
+                kMax: 25,
+                critK: () => {
+                    // 回傳分離點對應的 K 值
+                    const a = state.paramA, b = state.paramB;
+                    const s1 = -b + Math.sqrt(b * b - a * b);
+                    return -(s1 * (s1 + a)) / (s1 + b);
+                },
+                critLabel: '分離點 K',
+                defaultViewport: { xMin: -9.5, xMax: 2.0, yMin: -4.5, yMax: 4.5 },
+                getCharacteristicPoly: (K) => {
+                    const a = state.paramA, b = state.paramB;
+                    // s(s+a) + K(s+b) = s^2 + (a+K)s + Kb = 0
+                    return [1, a + K, K * b];
+                },
+                getDetails: () => {
+                    const a = state.paramA, b = state.paramB;
+                    const r = Math.sqrt(b * b - a * b);
+                    const s1 = -b + r;
+                    const s2 = -b - r;
+                    const k1 = -(s1 * (s1 + a)) / (s1 + b);
+                    const k2 = -(s2 * (s2 + a)) / (s2 + b);
+                    return [
+                        { label: '開迴路極點 (n=2)', value: `s = 0, -${a.toFixed(1)}` },
+                        { label: '開迴路零點 (m=1)', value: `s = -${b.toFixed(1)}` },
+                        { label: '實軸根軌跡區間', value: `(-${a.toFixed(1)}, 0) 與 (-∞, -${b.toFixed(1)})` },
+                        { label: '漸近線 (n-m=1)', value: `1 條，角度 180°（沿負實軸往 -∞）` },
+                        { label: '分離點 (Breakaway)', value: `s₁ = -b + √(b²-ab) = ${s1.toFixed(3)} (K ≈ ${k1.toFixed(2)})` },
+                        { label: '匯合點 (Break-in)', value: `s₂ = -b - √(b²-ab) = ${s2.toFixed(3)} (K ≈ ${k2.toFixed(2)})` },
+                        { label: '複數平面幾何形狀', value: `以零點 (-${b.toFixed(1)}, 0) 為圓心、半徑 R = ${r.toFixed(3)} 的正圓` }
+                    ];
+                },
+                getStability: () => `當 <span class="text-emerald-300 font-semibold">K > 0</span> 時，所有閉迴路極點恆位於左半平面（LHP），系統<span class="text-emerald-300 font-semibold">永遠穩定</span>。`
+            },
+            {
+                id: '109-2',
+                tabLabel: '109 Q2',
+                yearBadge: '109 學年度 Q2',
+                typeBadge: '根軌跡 Root Locus',
+                title: '四極點含共軛複數極點系統（X 形發散）',
+                equation: '1 + K / [s(s + 4)(s + 4 + j4)(s + 4 - j4)] = 0',
+                kMax: 1200,
+                critK: () => 5120 / 9, // 交虛軸臨界 K
+                critLabel: '交虛軸 K=5120/9',
+                defaultViewport: { xMin: -8.5, xMax: 4.5, yMin: -6.5, yMax: 6.5 },
+                getCharacteristicPoly: (K) => {
+                    // s(s+4)(s^2+8s+32) + K = s^4 + 12s^3 + 64s^2 + 128s + K = 0
+                    return [1, 12, 64, 128, K];
+                },
+                getDetails: () => [
+                    { label: '開迴路極點 (n=4)', value: 's = 0, -4, -4 + j4, -4 - j4' },
+                    { label: '開迴路零點 (m=0)', value: '無有限零點' },
+                    { label: '實軸根軌跡區間', value: '(-4, 0)' },
+                    { label: '漸近線中心與角度', value: '中心 σₐ = -3；角度 45°, 135°, 225°, 315°' },
+                    { label: '複數極點出發角', value: '(-4+j4) 為 -135° (225°)；(-4-j4) 為 +135°' },
+                    { label: '分離點 (題目給定)', value: 's = -1.577（K ≈ 56.11）' },
+                    { label: '交虛軸點 (Routh)', value: 'K = 5120/9 ≈ 568.89，頻率 ω = ±j3.266' }
+                ],
+                getStability: () => `當 <span class="text-emerald-300 font-semibold">0 < K < 568.89</span> 時閉迴路穩定；當 <span class="text-rose-300 font-semibold">K > 568.89</span> 時右半兩支穿過虛軸進入右半平面，系統不穩定。`
+            },
+            {
+                id: '108-1',
+                tabLabel: '108 Q1',
+                yearBadge: '108 學年度 Q1',
+                typeBadge: '根軌跡 Root Locus',
+                title: '原點二重極點四階系統（Type 2 恆不穩定）',
+                equation: 'G(s) = K / [s²(s + 2)(s + 5)],   H(s) = 1',
+                kMax: 250,
+                critK: () => 18.0, // 約略分離點附近 K
+                critLabel: '分離點附近 K',
+                defaultViewport: { xMin: -8.0, xMax: 4.5, yMin: -5.5, yMax: 5.5 },
+                getCharacteristicPoly: (K) => {
+                    // s^2(s^2 + 7s + 10) + K = s^4 + 7s^3 + 10s^2 + K = 0
+                    return [1, 7, 10, 0, K];
+                },
+                getDetails: () => [
+                    { label: '開迴路極點 (n=4)', value: 's = 0 (二重根), -2, -5' },
+                    { label: '開迴路零點 (m=0)', value: '無有限零點' },
+                    { label: '實軸根軌跡區間', value: '(-∞, -5) 與 (-5, -2)（註：-5 至 -2 右側有 3 個極點）' },
+                    { label: '漸近線中心與角度', value: '中心 σₐ = -7/4 = -1.75；角度 45°, 135°, 225°, 315°' },
+                    { label: '原點二重極點出發角', value: '+90° 與 -90°，K > 0 立刻往右半平面鼓起' },
+                    { label: '實軸分離點', value: 's = -3.808（位於 -5 與 -2 之間，K ≈ 18.02）' }
+                ],
+                getStability: () => `原點有二重極點，只要 <span class="text-rose-300 font-semibold">K > 0</span> 就有兩條分支直接進入右半平面，故閉迴路系統<span class="text-rose-300 font-semibold">永遠不穩定</span>。`
+            },
+            {
+                id: '108-2',
+                tabLabel: '108 Q2 (Nyquist)',
+                yearBadge: '108 學年度 Q2',
+                typeBadge: 'Nyquist 圖與穩定性',
+                title: 'Type 2 系統之 Nyquist 圖與包圍圈數分析',
+                equation: 'L(s) = K / [s²(s + 1)],   K > 0',
+                kMax: 5,
+                critK: () => 1.0,
+                critLabel: 'K = 1.0',
+                defaultViewport: { xMin: -4.2, xMax: 2.2, yMin: -2.8, yMax: 2.8 },
+                isNyquist: true,
+                getCharacteristicPoly: (K) => [1, 1, 0, K],
+                getDetails: () => [
+                    { label: '開迴路右半極點 P', value: 'P = 0（極點在 s = 0, 0, -1，無 RHP 極點）' },
+                    { label: 'ω: 0⁺ → ∞ 軌跡', value: '恆在第二象限：Re = -K/[ω²(1+ω²)] < 0，Im = K/[ω(1+ω²)] > 0' },
+                    { label: '高頻收斂角 (ω→∞)', value: '相角趨近 -270°（沿正虛軸上方切入原點）' },
+                    { label: '原點小半圓繞弧', value: '因分母有 s²，s=εe^(jθ) 轉 180° 使 L(s) 在無窮遠順時針繞整整 360°' },
+                    { label: '包圍 (-1 + j0) 圈數 N', value: '順時針包圍臨界點 (-1, 0) 共 N = 2 圈' },
+                    { label: 'Nyquist 穩定準則', value: 'Z = N + P = 2 + 0 = 2 個閉迴路右半平面極點' }
+                ],
+                getStability: () => `因 <span class="text-rose-300 font-semibold">Z = N + P = 2 > 0</span>，閉迴路系統在右半平面有 2 個不穩定極點，故系統<span class="text-rose-300 font-semibold">不穩定</span>。`
+            },
+            {
+                id: '107-1',
+                tabLabel: '107 Q1',
+                yearBadge: '107 學年度 Q1',
+                typeBadge: '根軌跡 Root Locus',
+                title: '經典二階系統（「十」字形垂直根軌跡）',
+                equation: '1 + K / [s(s + 1)] = 0,   0 ≤ K < ∞',
+                kMax: 15,
+                critK: () => 0.25, // 分離點 K=0.25
+                critLabel: '分離點 K=0.25',
+                defaultViewport: { xMin: -2.5, xMax: 1.5, yMin: -3.2, yMax: 3.2 },
+                getCharacteristicPoly: (K) => [1, 1, K],
+                getDetails: () => [
+                    { label: '開迴路極點 (n=2)', value: 's = 0, -1' },
+                    { label: '開迴路零點 (m=0)', value: '無有限零點' },
+                    { label: '實軸根軌跡區間', value: '(-1, 0)' },
+                    { label: '漸近線中心與角度', value: '中心 σₐ = -0.5；角度 90° 與 270° (-90°)' },
+                    { label: '分離點 (Breakaway)', value: 's = -0.5（對應 K = 0.25，臨界阻尼點）' },
+                    { label: '精確軌跡幾何', value: 'K > 0.25 後沿垂直線 Re(s) = -0.5 筆直向上下延伸' }
+                ],
+                getStability: () => `對所有 <span class="text-emerald-300 font-semibold">K > 0</span>，兩閉迴路極點實部恆負（-1 < Re(s) < 0），系統<span class="text-emerald-300 font-semibold">永遠穩定</span>。`
+            },
+            {
+                id: '107-2',
+                tabLabel: '107 Q2',
+                yearBadge: '107 學年度 Q2',
+                typeBadge: '根軌跡 Root Locus',
+                title: '雙二重極點＋單零點（右側翼形＋左側包零點圓環）',
+                equation: '1 + K(s + 2) / [s²(s + 1)²] = 0,   0 ≤ K < ∞',
+                kMax: 80,
+                critK: () => 28.04, // 匯合點 s = -2.457 對應的 K
+                critLabel: '匯合點 K≈28.04',
+                defaultViewport: { xMin: -4.8, xMax: 2.5, yMin: -3.2, yMax: 3.2 },
+                getCharacteristicPoly: (K) => {
+                    // s^2(s^2 + 2s + 1) + K(s + 2) = s^4 + 2s^3 + s^2 + Ks + 2K = 0
+                    return [1, 2, 1, K, 2 * K];
+                },
+                getDetails: () => [
+                    { label: '開迴路極點 (n=4)', value: 's = 0 (二重根), -1 (二重根)' },
+                    { label: '開迴路零點 (m=1)', value: 's = -2' },
+                    { label: '實軸根軌跡區間', value: '(-∞, -2)（-2 到 0 之間右側極點皆為偶數，無軌跡）' },
+                    { label: '漸近線中心與角度', value: '中心 σₐ = [(-2) - (-2)] / 3 = 0；角度 60°, 180°, 300°' },
+                    { label: '二重極點出發角', value: 's = 0 與 s = -1 皆以 +90°、-90° 垂直離開實軸' },
+                    { label: '有效匯合點 (Break-in)', value: 's = -2.457（K ≈ 28.04）；s = -0.543 因 K < 0 捨棄！' }
+                ],
+                getStability: () => `原點二重極點在 <span class="text-rose-300 font-semibold">K > 0</span> 時立刻以 ±90° 進入複數平面並向右彎向 ±60° 漸近線，系統<span class="text-rose-300 font-semibold">永遠不穩定</span>。`
+            }
+        ];
+
+        // ==========================================
+        // 3. K 值非線性滑桿轉換（讓低 K 與高 K 都有細膩手感）
+        // ==========================================
+        function getCurrentK() {
+            const prob = problems[state.currentTab];
+            const t = state.kSlider / 1000; // 0 ~ 1
+            // 使用二次曲線讓低增益區間解析度更高
+            return prob.kMax * (t * t);
+        }
+
+        function setSliderFromK(targetK) {
+            const prob = problems[state.currentTab];
+            const ratio = Math.max(0, Math.min(1, targetK / prob.kMax));
+            state.kSlider = Math.round(Math.sqrt(ratio) * 1000);
+            document.getElementById('sliderK').value = state.kSlider;
+        }
+
+        // ==========================================
+        // 4. DOM 元素綁定與 UI 更新
+        // ==========================================
+        const canvas = document.getElementById('plotCanvas');
+        const ctx = canvas.getContext('2d');
+
+        function initTabs() {
+            const tabContainer = document.getElementById('problemTabs');
+            tabContainer.innerHTML = '';
+            problems.forEach((p, idx) => {
+                const btn = document.createElement('button');
+                btn.textContent = p.tabLabel;
+                btn.className = idx === state.currentTab
+                    ? 'px-3 py-1.5 rounded-xl text-xs font-bold bg-sky-500 text-slate-950 shadow-md shadow-sky-500/20 transition'
+                    : 'px-3 py-1.5 rounded-xl text-xs font-medium bg-slate-800/80 text-slate-300 hover:bg-slate-700/80 hover:text-white transition';
+                btn.addEventListener('click', () => selectProblem(idx));
+                tabContainer.appendChild(btn);
+            });
+        }
+
+        function selectProblem(index) {
+            state.currentTab = index;
+            state.zoom = 1.0;
+            state.panX = 0;
+            state.panY = 0;
+            const prob = problems[index];
+
+            // 預設設定一個能看清楚分支走向的初始 K 值
+            setSliderFromK(prob.critK() * 0.45);
+
+            // 顯示或隱藏 109 Q1 的 a, b 參數滑桿
+            const customBox = document.getElementById('customParamBox');
+            if (prob.id === '109-1') {
+                customBox.classList.remove('hidden');
+            } else {
+                customBox.classList.add('hidden');
+            }
+
+            // 更新分頁按鈕樣式
+            initTabs();
+
+            // 更新標題與公式
+            document.getElementById('badgeYear').textContent = prob.yearBadge;
+            document.getElementById('badgeType').textContent = prob.typeBadge;
+            document.getElementById('probTitle').textContent = prob.title;
+            document.getElementById('probEquation').textContent = prob.equation;
+            document.getElementById('btnKCrit').textContent = prob.critLabel;
+
+            updateSidePanel();
+            draw();
+        }
+
+        function updateSidePanel() {
+            const prob = problems[state.currentTab];
+            const K = getCurrentK();
+            document.getElementById('valK').textContent = K.toFixed(2);
+
+            // 1. 更新右側數學參數列表
+            const detailsContainer = document.getElementById('mathDetails');
+            detailsContainer.innerHTML = prob.getDetails().map(item => `
+                <div class="bg-slate-950/60 border border-slate-800/80 rounded-xl p-2.5">
+                    <div class="text-xs font-semibold text-slate-400 mb-0.5">${item.label}</div>
+                    <div class="font-mono text-xs text-slate-100">${item.value}</div>
+                </div>
+            `).join('');
+
+            // 2. 更新穩定性總結
+            document.getElementById('stabilityBox').innerHTML = `
+                <div class="font-bold text-slate-200 mb-1">系統穩定性結論：</div>
+                <div class="text-slate-300">${prob.getStability()}</div>
+            `;
+
+            // 3. 更新圖例說明
+            const legend = document.getElementById('legendContent');
+            if (prob.isNyquist) {
+                legend.innerHTML = `
+                    <div class="flex items-center gap-2"><span class="w-3 h-0.5 bg-sky-400 inline-block"></span><span>ω: 0⁺ → ∞ (第二象限)</span></div>
+                    <div class="flex items-center gap-2"><span class="w-3 h-0.5 bg-indigo-400 border-b border-dashed inline-block"></span><span>ω: -∞ → 0⁻ (對稱鏡像)</span></div>
+                    <div class="flex items-center gap-2"><span class="w-3 h-0.5 bg-amber-400/70 border-b border-dashed inline-block"></span><span>原點 s² 無限大順時針繞弧</span></div>
+                    <div class="flex items-center gap-2"><span class="text-rose-400 font-bold">+</span><span>臨界點 (-1 + j0)</span></div>
+                `;
+            } else {
+                legend.innerHTML = `
+                    <div class="flex items-center gap-2"><span class="text-rose-400 font-bold">✕</span><span>開迴路極點 (K = 0)</span></div>
+                    <div class="flex items-center gap-2"><span class="text-emerald-400 font-bold">○</span><span>開迴路零點 (K → ∞)</span></div>
+                    <div class="flex items-center gap-2"><span class="w-3 h-0.5 bg-sky-400 inline-block"></span><span>根軌跡分支 (K > 0)</span></div>
+                    <div class="flex items-center gap-2"><span class="w-2.5 h-2.5 rounded-full bg-amber-400 inline-block"></span><span>當前 K 的閉迴路極點</span></div>
+                `;
+            }
+
+            updateLiveRootsDisplay();
+        }
+
+        function updateLiveRootsDisplay() {
+            const prob = problems[state.currentTab];
+            const K = getCurrentK();
+            const listEl = document.getElementById('liveRootsList');
+
+            if (prob.isNyquist) {
+                // 顯示代表性頻率 ω = 1 rad/s 的 L(j1) 位置與漸近高度
+                const re1 = -K / 2;
+                const im1 = K / 2;
+                listEl.innerHTML = `
+                    <div class="flex justify-between"><span class="text-slate-400">增益 K：</span><span class="text-amber-300 font-bold">${K.toFixed(3)}</span></div>
+                    <div class="flex justify-between"><span class="text-slate-400">ω=1 處 L(j1)：</span><span class="text-sky-300">${re1.toFixed(2)} + j${im1.toFixed(2)}</span></div>
+                    <div class="flex justify-between"><span class="text-slate-400">低頻漸近實部：</span><span class="text-rose-300">-K / ω² → -∞</span></div>
+                    <div class="flex justify-between"><span class="text-slate-400">包圍 (-1,0) 圈數：</span><span class="text-rose-400 font-bold">N = 2 (順時針)</span></div>
+                `;
+                return;
+            }
+
+            const coeffs = prob.getCharacteristicPoly(K);
+            const roots = solvePolynomialRoots(coeffs);
+            listEl.innerHTML = roots.map((r, i) => {
+                const isUnstable = r.re > 1e-4;
+                const colorClass = isUnstable ? 'text-rose-400 font-semibold' : 'text-emerald-300';
+                const statusTag = isUnstable ? ' [RHP不穩定]' : '';
+                return `<div class="flex justify-between items-center">
+                    <span class="text-slate-400">s<sub>${i + 1}</sub> =</span>
+                    <span class="${colorClass}">${r.format(3)}${statusTag}</span>
+                </div>`;
+            }).join('');
+        }
+
+        // ==========================================
+        // 5. Canvas 座標轉換與繪圖引擎
+        // ==========================================
+        function resizeCanvas() {
+            const wrapper = document.getElementById('canvasWrapper');
+            const dpr = window.devicePixelRatio || 1;
+            const rect = wrapper.getBoundingClientRect();
+            canvas.width = rect.width * dpr;
+            canvas.height = rect.height * dpr;
+            ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+            draw();
+        }
+
+        function getTransform() {
+            const prob = problems[state.currentTab];
+            const vp = prob.defaultViewport;
+            const rect = canvas.getBoundingClientRect();
+            const W = rect.width;
+            const H = rect.height;
+
+            const baseSpanX = vp.xMax - vp.xMin;
+            const baseSpanY = vp.yMax - vp.yMin;
+            const centerX = (vp.xMin + vp.xMax) / 2 + state.panX;
+            const centerY = (vp.yMin + vp.yMax) / 2 + state.panY;
+
+            // 保持等比例座標尺，避免圓形或 45° 角被壓扁
+            const scale = Math.min(W / baseSpanX, H / baseSpanY) * state.zoom;
+
+            return {
+                W, H, scale,
+                toScreenX: (x) => W / 2 + (x - centerX) * scale,
+                toScreenY: (y) => H / 2 - (y - centerY) * scale,
+                toMathX: (sx) => centerX + (sx - W / 2) / scale,
+                toMathY: (sy) => centerY - (sy - H / 2) / scale
+            };
+        }
+
+        function drawGridAndAxes(tf) {
+            const { W, H, scale, toScreenX, toScreenY, toMathX, toMathY } = tf;
+
+            // 背景微漸層
+            ctx.fillStyle = '#060b16';
+            ctx.fillRect(0, 0, W, H);
+
+            // 自動計算合適的網格間距
+            const rawStep = 65 / scale;
+            const mag = Math.pow(10, Math.floor(Math.log10(rawStep)));
+            const norm = rawStep / mag;
+            const step = norm < 1.5 ? mag : norm < 3.5 ? 2 * mag : norm < 7.5 ? 5 * mag : 10 * mag;
+
+            const minX = Math.floor(toMathX(0) / step) * step;
+            const maxX = Math.ceil(toMathX(W) / step) * step;
+            const minY = Math.floor(toMathY(H) / step) * step;
+            const maxY = Math.ceil(toMathY(0) / step) * step;
+
+            // 繪製細網格線
+            ctx.lineWidth = 1;
+            ctx.strokeStyle = 'rgba(30, 41, 59, 0.75)';
+            ctx.font = '11px "JetBrains Mono", monospace';
+            ctx.fillStyle = '#64748b';
+
+            for (let x = minX; x <= maxX; x += step) {
+                const sx = toScreenX(x);
+                ctx.beginPath();
+                ctx.moveTo(sx, 0);
+                ctx.lineTo(sx, H);
+                ctx.stroke();
+
+                if (Math.abs(x) > step * 0.1) {
+                    const yAxisPos = Math.min(Math.max(toScreenY(0) + 14, 14), H - 8);
+                    ctx.fillText(Number(x.toFixed(2)).toString(), sx - 10, yAxisPos);
+                }
+            }
+
+            for (let y = minY; y <= maxY; y += step) {
+                const sy = toScreenY(y);
+                ctx.beginPath();
+                ctx.moveTo(0, sy);
+                ctx.lineTo(W, sy);
+                ctx.stroke();
+
+                if (Math.abs(y) > step * 0.1) {
+                    const xAxisPos = Math.min(Math.max(toScreenX(0) + 6, 6), W - 36);
+                    ctx.fillText(`j${Number(y.toFixed(2))}`, xAxisPos, sy + 4);
+                }
+            }
+
+            // 繪製右半平面 RHP 淡紅色警示底色（僅根軌跡模式顯示）
+            const prob = problems[state.currentTab];
+            const originX = toScreenX(0);
+            const originY = toScreenY(0);
+
+            if (!prob.isNyquist && originX < W) {
+                ctx.fillStyle = 'rgba(244, 63, 94, 0.045)';
+                ctx.fillRect(Math.max(0, originX), 0, W - Math.max(0, originX), H);
+                ctx.fillStyle = 'rgba(244, 63, 94, 0.35)';
+                ctx.font = '600 11px "Noto Sans TC", sans-serif';
+                if (W - originX > 85) {
+                    ctx.fillText('右半平面 (不穩定區)', Math.max(originX + 10, 10), 22);
+                }
+            }
+
+            // 繪製實軸與虛軸主軸線
+            ctx.strokeStyle = '#475569';
+            ctx.lineWidth = 1.5;
+            ctx.beginPath();
+            ctx.moveTo(0, originY);
+            ctx.lineTo(W, originY);
+            ctx.moveTo(originX, 0);
+            ctx.lineTo(originX, H);
+            ctx.stroke();
+
+            // 軸名稱標註
+            ctx.fillStyle = '#94a3b8';
+            ctx.font = '600 12px "Inter", sans-serif';
+            ctx.fillText(prob.isNyquist ? 'Re[L(jω)]' : 'Re(s)', W - 62, Math.max(18, originY - 8));
+            ctx.fillText(prob.isNyquist ? 'Im[L(jω)]' : 'Im(s)', Math.min(W - 48, originX + 8), 18);
+        }
+
+        // 繪製極點 'X' 與零點 'O'
+        function drawPole(tf, x, y, label = '', isDouble = false) {
+            const sx = tf.toScreenX(x);
+            const sy = tf.toScreenY(y);
+            const r = 6.5;
+            ctx.strokeStyle = '#fb7185';
+            ctx.lineWidth = 2.4;
+            ctx.beginPath();
+            ctx.moveTo(sx - r, sy - r);
+            ctx.lineTo(sx + r, sy + r);
+            ctx.moveTo(sx + r, sy - r);
+            ctx.lineTo(sx - r, sy + r);
+            ctx.stroke();
+
+            if (isDouble) {
+                ctx.strokeStyle = 'rgba(251, 113, 133, 0.5)';
+                ctx.lineWidth = 1.4;
+                ctx.beginPath();
+                ctx.arc(sx, sy, r + 4, 0, Math.PI * 2);
+                ctx.stroke();
+            }
+
+            if (label) {
+                ctx.fillStyle = '#fda4af';
+                ctx.font = '600 11px "JetBrains Mono", monospace';
+                ctx.fillText(label, sx + 9, sy - 7);
+            }
+        }
+
+        function drawZero(tf, x, y, label = '') {
+            const sx = tf.toScreenX(x);
+            const sy = tf.toScreenY(y);
+            ctx.strokeStyle = '#34d399';
+            ctx.lineWidth = 2.4;
+            ctx.fillStyle = '#060b16';
+            ctx.beginPath();
+            ctx.arc(sx, sy, 6.5, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.stroke();
+
+            if (label) {
+                ctx.fillStyle = '#6ee7b7';
+                ctx.font = '600 11px "JetBrains Mono", monospace';
+                ctx.fillText(label, sx + 9, sy - 7);
+            }
+        }
+
+        function drawMarkerPoint(tf, x, y, color, text, offsetX = 8, offsetY = -8) {
+            if (!state.showBreakPoints) return;
+            const sx = tf.toScreenX(x);
+            const sy = tf.toScreenY(y);
+            ctx.fillStyle = color;
+            ctx.beginPath();
+            ctx.arc(sx, sy, 4.5, 0, Math.PI * 2);
+            ctx.fill();
+
+            ctx.font = '600 11px "Noto Sans TC", "JetBrains Mono", sans-serif';
+            ctx.fillText(text, sx + offsetX, sy + offsetY);
+        }
+
+        function drawAsymptoteRay(tf, centerX, angleDeg) {
+            if (!state.showAsymptotes) return;
+            const rad = (angleDeg * Math.PI) / 180;
+            const len = 30; // 數學單位長度
+            const x2 = centerX + len * Math.cos(rad);
+            const y2 = len * Math.sin(rad);
+
+            ctx.save();
+            ctx.strokeStyle = 'rgba(148, 163, 184, 0.45)';
+            ctx.lineWidth = 1.3;
+            ctx.setLineDash([6, 6]);
+            ctx.beginPath();
+            ctx.moveTo(tf.toScreenX(centerX), tf.toScreenY(0));
+            ctx.lineTo(tf.toScreenX(x2), tf.toScreenY(y2));
+            ctx.stroke();
+            ctx.restore();
+        }
+
+        // 繪製多項式族的完整根軌跡曲線（透過連續掃描 K 值追蹤最近鄰分支）
+        function drawRootLocusCurves(tf, polyFunc, kList) {
+            let prevRoots = null;
+            const branches = [];
+
+            for (let k of kList) {
+                const roots = solvePolynomialRoots(polyFunc(k));
+                if (!prevRoots) {
+                    roots.forEach(r => branches.push([r]));
+                } else {
+                    // 貪婪最近鄰配對以保持分支連續性
+                    const used = new Array(roots.length).fill(false);
+                    for (let b = 0; b < branches.length; b++) {
+                        const last = branches[b][branches[b].length - 1];
+                        let bestIdx = -1;
+                        let bestDist = Infinity;
+                        for (let j = 0; j < roots.length; j++) {
+                            if (!used[j]) {
+                                const d = last.sub(roots[j]).abs();
+                                if (d < bestDist) {
+                                    bestDist = d;
+                                    bestIdx = j;
+                                }
+                            }
+                        }
+                        if (bestIdx !== -1) {
+                            used[bestIdx] = true;
+                            branches[b].push(roots[bestIdx]);
+                        }
+                    }
+                }
+                prevRoots = roots;
+            }
+
+            ctx.strokeStyle = '#38bdf8';
+            ctx.lineWidth = 2.8;
+            ctx.lineCap = 'round';
+            ctx.lineJoin = 'round';
+
+            branches.forEach(pts => {
+                ctx.beginPath();
+                pts.forEach((p, idx) => {
+                    const sx = tf.toScreenX(p.re);
+                    const sy = tf.toScreenY(p.im);
+                    if (idx === 0) ctx.moveTo(sx, sy);
+                    else ctx.lineTo(sx, sy);
+                });
+                ctx.stroke();
+            });
+        }
+
+        // 繪製當前 K 值的閉迴路極點位置
+        function drawLiveClosedLoopPoles(tf, polyFunc) {
+            if (!state.showLivePoles) return;
+            const K = getCurrentK();
+            const roots = solvePolynomialRoots(polyFunc(K));
+
+            roots.forEach(r => {
+                const sx = tf.toScreenX(r.re);
+                const sy = tf.toScreenY(r.im);
+
+                // 外圈光暈
+                ctx.fillStyle = 'rgba(251, 191, 36, 0.25)';
+                ctx.beginPath();
+                ctx.arc(sx, sy, 10, 0, Math.PI * 2);
+                ctx.fill();
+
+                // 實心亮黃點
+                ctx.fillStyle = '#fbbf24';
+                ctx.strokeStyle = '#0f172a';
+                ctx.lineWidth = 1.5;
+                ctx.beginPath();
+                ctx.arc(sx, sy, 5.2, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.stroke();
+            });
+        }
+
+        // ==========================================
+        // 6. 各題專屬精密繪圖邏輯
+        // ==========================================
+        function draw() {
+            const tf = getTransform();
+            drawGridAndAxes(tf);
+            const prob = problems[state.currentTab];
+
+            if (prob.id === '109-1') {
+                const a = state.paramA;
+                const b = state.paramB;
+                const r = Math.sqrt(b * b - a * b);
+                const s1 = -b + r;
+                const s2 = -b - r;
+
+                // 1. 實軸根軌跡：(-a, 0) 與 (-∞, -b)
+                ctx.strokeStyle = '#38bdf8';
+                ctx.lineWidth = 3.2;
+                ctx.beginPath();
+                ctx.moveTo(tf.toScreenX(-a), tf.toScreenY(0));
+                ctx.lineTo(tf.toScreenX(0), tf.toScreenY(0));
+                ctx.moveTo(tf.toScreenX(-b), tf.toScreenY(0));
+                ctx.lineTo(tf.toScreenX(-30), tf.toScreenY(0));
+                ctx.stroke();
+
+                // 2. 精確正圓軌跡（圓心 (-b, 0)，半徑 r）
+                ctx.beginPath();
+                ctx.arc(tf.toScreenX(-b), tf.toScreenY(0), r * tf.scale, 0, Math.PI * 2);
+                ctx.stroke();
+
+                // 圓心到分離點的半徑輔助線
+                if (state.showAsymptotes) {
+                    ctx.save();
+                    ctx.strokeStyle = 'rgba(52, 211, 153, 0.45)';
+                    ctx.setLineDash([4, 4]);
+                    ctx.beginPath();
+                    ctx.moveTo(tf.toScreenX(-b), tf.toScreenY(0));
+                    ctx.lineTo(tf.toScreenX(-b), tf.toScreenY(r));
+                    ctx.stroke();
+                    ctx.restore();
+                }
+
+                // 3. 極點、零點與分離/匯合點
+                drawPole(tf, 0, 0, '0');
+                drawPole(tf, -a, 0, `-${a.toFixed(1)}`);
+                drawZero(tf, -b, 0, `-${b.toFixed(1)}`);
+                drawMarkerPoint(tf, s1, 0, '#f59e0b', `分離點 ${s1.toFixed(2)}`, -28, -12);
+                drawMarkerPoint(tf, s2, 0, '#a78bfa', `匯合點 ${s2.toFixed(2)}`, -32, -12);
+                drawLiveClosedLoopPoles(tf, prob.getCharacteristicPoly);
+
+            } else if (prob.id === '109-2') {
+                // 1. 漸近線 (中心 -3，角度 45, 135, 225, 315)
+                [45, 135, 225, 315].forEach(ang => drawAsymptoteRay(tf, -3, ang));
+                if (state.showAsymptotes) {
+                    drawMarkerPoint(tf, -3, 0, '#94a3b8', '中心 σₐ=-3', -24, 16);
+                }
+
+                // 2. 掃描 K 值畫出四條根軌跡分支
+                const kSamples = [];
+                for (let i = 0; i <= 150; i++) kSamples.push(Math.pow(i / 150, 2.2) * 1800);
+                drawRootLocusCurves(tf, prob.getCharacteristicPoly, kSamples);
+
+                // 3. 出發角指示箭頭 (-4+j4 出發角 -135°, -4-j4 出發角 +135°)
+                if (state.showAngles) {
+                    const len = 1.1;
+                    // 上極點出發方向 (-135°)
+                    const radUp = (-135 * Math.PI) / 180;
+                    ctx.strokeStyle = '#fbbf24';
+                    ctx.lineWidth = 2;
+                    ctx.beginPath();
+                    ctx.moveTo(tf.toScreenX(-4), tf.toScreenY(4));
+                    ctx.lineTo(tf.toScreenX(-4 + len * Math.cos(radUp)), tf.toScreenY(4 + len * Math.sin(radUp)));
+                    ctx.stroke();
+
+                    // 下極點出發方向 (+135°)
+                    const radDn = (135 * Math.PI) / 180;
+                    ctx.beginPath();
+                    ctx.moveTo(tf.toScreenX(-4), tf.toScreenY(-4));
+                    ctx.lineTo(tf.toScreenX(-4 + len * Math.cos(radDn)), tf.toScreenY(-4 + len * Math.sin(radDn)));
+                    ctx.stroke();
+
+                    ctx.fillStyle = '#fde047';
+                    ctx.font = '600 11px "JetBrains Mono", monospace';
+                    ctx.fillText('θ=-135°', tf.toScreenX(-4) - 54, tf.toScreenY(4) + 18);
+                    ctx.fillText('θ=+135°', tf.toScreenX(-4) - 54, tf.toScreenY(-4) - 10);
+                }
+
+                // 4. 極點與關鍵交點
+                drawPole(tf, 0, 0, '0');
+                drawPole(tf, -4, 0, '-4');
+                drawPole(tf, -4, 4, '-4+j4');
+                drawPole(tf, -4, -4, '-4-j4');
+                drawMarkerPoint(tf, -1.577, 0, '#f59e0b', '分離點 -1.577', -36, -12);
+                drawMarkerPoint(tf, 0, 3.266, '#fb7185', '+j3.266 (K=568.9)', 8, -4);
+                drawMarkerPoint(tf, 0, -3.266, '#fb7185', '-j3.266', 8, 12);
+                drawLiveClosedLoopPoles(tf, prob.getCharacteristicPoly);
+
+            } else if (prob.id === '108-1') {
+                // 1. 漸近線 (中心 -1.75，角度 45, 135, 225, 315)
+                [45, 135, 225, 315].forEach(ang => drawAsymptoteRay(tf, -1.75, ang));
+                if (state.showAsymptotes) {
+                    drawMarkerPoint(tf, -1.75, 0, '#94a3b8', '中心 σₐ=-1.75', -34, 16);
+                }
+
+                // 2. 掃描 K 值畫出四條根軌跡分支
+                const kSamples = [];
+                for (let i = 0; i <= 150; i++) kSamples.push(Math.pow(i / 150, 2.3) * 400);
+                drawRootLocusCurves(tf, prob.getCharacteristicPoly, kSamples);
+
+                // 3. 極點與分離點
+                drawPole(tf, 0, 0, '0 (二重)', true);
+                drawPole(tf, -2, 0, '-2');
+                drawPole(tf, -5, 0, '-5');
+                drawMarkerPoint(tf, -3.808, 0, '#f59e0b', '分離點 -3.81', -30, -12);
+                drawLiveClosedLoopPoles(tf, prob.getCharacteristicPoly);
+
+            } else if (prob.id === '108-2') {
+                // Nyquist 圖：L(s) = K / [s^2(s+1)]
+                const K = getCurrentK();
+
+                // 1. 繪製單位圓參考線
+                if (state.showAsymptotes) {
+                    ctx.save();
+                    ctx.strokeStyle = 'rgba(148, 163, 184, 0.25)';
+                    ctx.setLineDash([4, 4]);
+                    ctx.beginPath();
+                    ctx.arc(tf.toScreenX(0), tf.toScreenY(0), 1 * tf.scale, 0, Math.PI * 2);
+                    ctx.stroke();
+                    ctx.restore();
+                }
+
+                // 2. 正頻率軌跡 ω: 0+ -> ∞ (第二象限)
+                ctx.strokeStyle = '#38bdf8';
+                ctx.lineWidth = 3;
+                ctx.beginPath();
+                let started = false;
+                for (let i = 1; i <= 400; i++) {
+                    // 對數取樣 ω 從 0.15 到 40
+                    const w = 0.15 * Math.pow(40 / 0.15, i / 400);
+                    const denom = w * w * (1 + w * w);
+                    const re = -K / denom;
+                    const im = K / (w * (1 + w * w));
+                    if (Math.abs(re) > 25 || Math.abs(im) > 25) continue;
+                    const sx = tf.toScreenX(re);
+                    const sy = tf.toScreenY(im);
+                    if (!started) { ctx.moveTo(sx, sy); started = true; }
+                    else ctx.lineTo(sx, sy);
+                }
+                ctx.stroke();
+
+                // 3. 負頻率鏡像軌跡 ω: -∞ -> 0- (第三象限)
+                ctx.save();
+                ctx.strokeStyle = '#818cf8';
+                ctx.lineWidth = 2.2;
+                ctx.setLineDash([6, 4]);
+                ctx.beginPath();
+                started = false;
+                for (let i = 1; i <= 400; i++) {
+                    const w = 0.15 * Math.pow(40 / 0.15, i / 400);
+                    const denom = w * w * (1 + w * w);
+                    const re = -K / denom;
+                    const im = -K / (w * (1 + w * w));
+                    if (Math.abs(re) > 25 || Math.abs(im) > 25) continue;
+                    const sx = tf.toScreenX(re);
+                    const sy = tf.toScreenY(im);
+                    if (!started) { ctx.moveTo(sx, sy); started = true; }
+                    else ctx.lineTo(sx, sy);
+                }
+                ctx.stroke();
+                ctx.restore();
+
+                // 4. 示意原點 s^2 造成的無限大順時針雙重繞弧
+                if (state.showAsymptotes) {
+                    ctx.save();
+                    ctx.strokeStyle = 'rgba(251, 191, 36, 0.45)';
+                    ctx.lineWidth = 1.6;
+                    ctx.setLineDash([5, 5]);
+                    const bigR = 2.15 * tf.scale;
+                    ctx.beginPath();
+                    ctx.arc(tf.toScreenX(0), tf.toScreenY(0), bigR, -Math.PI * 0.92, Math.PI * 0.92, false);
+                    ctx.stroke();
+
+                    // 順時針箭頭標示
+                    ctx.fillStyle = '#fbbf24';
+                    ctx.font = '600 11px "Noto Sans TC", sans-serif';
+                    ctx.fillText('s² 順時針繞無窮大圈 (N=2)', tf.toScreenX(0.3), tf.toScreenY(1.95));
+                    ctx.restore();
+                }
+
+                // 5. 標示臨界點 (-1 + j0)
+                const cx = tf.toScreenX(-1);
+                const cy = tf.toScreenY(0);
+                ctx.strokeStyle = '#fb7185';
+                ctx.lineWidth = 2.5;
+                ctx.beginPath();
+                ctx.moveTo(cx - 7, cy); ctx.lineTo(cx + 7, cy);
+                ctx.moveTo(cx, cy - 7); ctx.lineTo(cx, cy + 7);
+                ctx.stroke();
+                ctx.fillStyle = '#fda4af';
+                ctx.font = '600 11px "JetBrains Mono", monospace';
+                ctx.fillText('(-1, j0)', cx - 22, cy + 18);
+
+                // ω=1 當前測試點
+                if (state.showLivePoles && K > 0) {
+                    const sx = tf.toScreenX(-K / 2);
+                    const sy = tf.toScreenY(K / 2);
+                    ctx.fillStyle = '#fbbf24';
+                    ctx.beginPath();
+                    ctx.arc(sx, sy, 5, 0, Math.PI * 2);
+                    ctx.fill();
+                    ctx.fillText('ω=1', sx + 7, sy - 6);
+                }
+
+            } else if (prob.id === '107-1') {
+                // 1. 漸近線 Re(s) = -0.5 (90° 與 270°)
+                [90, 270].forEach(ang => drawAsymptoteRay(tf, -0.5, ang));
+
+                // 2. 精確「十」字形根軌跡
+                ctx.strokeStyle = '#38bdf8';
+                ctx.lineWidth = 3.2;
+                ctx.beginPath();
+                // 實軸段 (-1, 0)
+                ctx.moveTo(tf.toScreenX(-1), tf.toScreenY(0));
+                ctx.lineTo(tf.toScreenX(0), tf.toScreenY(0));
+                // 垂直線 Re(s) = -0.5
+                ctx.moveTo(tf.toScreenX(-0.5), tf.toScreenY(-25));
+                ctx.lineTo(tf.toScreenX(-0.5), tf.toScreenY(25));
+                ctx.stroke();
+
+                // 3. 極點與分離點
+                drawPole(tf, 0, 0, '0');
+                drawPole(tf, -1, 0, '-1');
+                drawMarkerPoint(tf, -0.5, 0, '#f59e0b', '分離點 -0.5 (K=0.25)', 8, -10);
+                drawLiveClosedLoopPoles(tf, prob.getCharacteristicPoly);
+
+            } else if (prob.id === '107-2') {
+                // 1. 漸近線 (中心 0，角度 60, 180, 300)
+                [60, 180, 300].forEach(ang => drawAsymptoteRay(tf, 0, ang));
+
+                // 2. 掃描 K 值畫出四條根軌跡分支
+                const kSamples = [];
+                for (let i = 0; i <= 180; i++) kSamples.push(Math.pow(i / 180, 2.2) * 140);
+                drawRootLocusCurves(tf, prob.getCharacteristicPoly, kSamples);
+
+                // 3. 極點、零點與匯合點
+                drawPole(tf, 0, 0, '0 (二重)', true);
+                drawPole(tf, -1, 0, '-1 (二重)', true);
+                drawZero(tf, -2, 0, '-2');
+                drawMarkerPoint(tf, -2.457, 0, '#a78bfa', '匯合點 -2.457', -42, -14);
+                drawLiveClosedLoopPoles(tf, prob.getCharacteristicPoly);
+            }
+        }
+
+        // ==========================================
+        // 7. 事件監聽器（滑桿、開關、拖曳平移與滾輪縮放）
+        // ==========================================
+        document.getElementById('sliderK').addEventListener('input', (e) => {
+            state.kSlider = Number(e.target.value);
+            document.getElementById('valK').textContent = getCurrentK().toFixed(2);
+            updateLiveRootsDisplay();
+            draw();
+        });
+
+        document.getElementById('btnKZero').addEventListener('click', () => {
+            state.kSlider = 0;
+            document.getElementById('sliderK').value = 0;
+            document.getElementById('valK').textContent = '0.00';
+            updateLiveRootsDisplay();
+            draw();
+        });
+
+        document.getElementById('btnKCrit').addEventListener('click', () => {
+            const prob = problems[state.currentTab];
+            const ck = prob.critK();
+            setSliderFromK(ck);
+            document.getElementById('valK').textContent = getCurrentK().toFixed(2);
+            updateLiveRootsDisplay();
+            draw();
+        });
+
+        // 109 Q1 的 a, b 參數連動（確保 b 恆大於 a）
+        document.getElementById('sliderA').addEventListener('input', (e) => {
+            state.paramA = Number(e.target.value);
+            if (state.paramB <= state.paramA + 0.3) {
+                state.paramB = Number((state.paramA + 0.4).toFixed(1));
+                document.getElementById('sliderB').value = state.paramB;
+            }
+            document.getElementById('valA').textContent = state.paramA.toFixed(1);
+            document.getElementById('valB').textContent = state.paramB.toFixed(1);
+            updateSidePanel();
+            draw();
+        });
+
+        document.getElementById('sliderB').addEventListener('input', (e) => {
+            state.paramB = Number(e.target.value);
+            if (state.paramB <= state.paramA + 0.3) {
+                state.paramA = Math.max(0.5, Number((state.paramB - 0.4).toFixed(1)));
+                document.getElementById('sliderA').value = state.paramA;
+            }
+            document.getElementById('valA').textContent = state.paramA.toFixed(1);
+            document.getElementById('valB').textContent = state.paramB.toFixed(1);
+            updateSidePanel();
+            draw();
+        });
+
+        // 圖層開關
+        ['chkAsymptotes', 'chkBreakPoints', 'chkAngles', 'chkLivePoles'].forEach(id => {
+            document.getElementById(id).addEventListener('change', (e) => {
+                if (id === 'chkAsymptotes') state.showAsymptotes = e.target.checked;
+                if (id === 'chkBreakPoints') state.showBreakPoints = e.target.checked;
+                if (id === 'chkAngles') state.showAngles = e.target.checked;
+                if (id === 'chkLivePoles') state.showLivePoles = e.target.checked;
+                draw();
+            });
+        });
+
+        // 縮放與重設按鈕
+        document.getElementById('btnZoomIn').addEventListener('click', () => { state.zoom *= 1.25; draw(); });
+        document.getElementById('btnZoomOut').addEventListener('click', () => { state.zoom /= 1.25; draw(); });
+        document.getElementById('btnResetView').addEventListener('click', () => {
+            state.zoom = 1.0;
+            state.panX = 0;
+            state.panY = 0;
+            draw();
+        });
+
+        // 畫布滑鼠／觸控拖曳平移與滾輪縮放
+        canvas.addEventListener('mousedown', (e) => {
+            state.isDragging = true;
+            state.dragStartX = e.clientX;
+            state.dragStartY = e.clientY;
+        });
+        window.addEventListener('mousemove', (e) => {
+            if (!state.isDragging) return;
+            const tf = getTransform();
+            const dx = (e.clientX - state.dragStartX) / tf.scale;
+            const dy = (e.clientY - state.dragStartY) / tf.scale;
+            state.panX -= dx;
+            state.panY += dy;
+            state.dragStartX = e.clientX;
+            state.dragStartY = e.clientY;
+            draw();
+        });
+        window.addEventListener('mouseup', () => { state.isDragging = false; });
+
+        canvas.addEventListener('wheel', (e) => {
+            e.preventDefault();
+            const factor = e.deltaY < 0 ? 1.12 : 0.89;
+            state.zoom = Math.max(0.25, Math.min(8, state.zoom * factor));
+            draw();
+        }, { passive: false });
+
+        // 觸控拖曳支援
+        canvas.addEventListener('touchstart', (e) => {
+            if (e.touches.length === 1) {
+                state.isDragging = true;
+                state.dragStartX = e.touches[0].clientX;
+                state.dragStartY = e.touches[0].clientY;
+            }
+        });
+        canvas.addEventListener('touchmove', (e) => {
+            if (!state.isDragging || e.touches.length !== 1) return;
+            e.preventDefault();
+            const tf = getTransform();
+            const dx = (e.touches[0].clientX - state.dragStartX) / tf.scale;
+            const dy = (e.touches[0].clientY - state.dragStartY) / tf.scale;
+            state.panX -= dx;
+            state.panY += dy;
+            state.dragStartX = e.touches[0].clientX;
+            state.dragStartY = e.touches[0].clientY;
+            draw();
+        }, { passive: false });
+        canvas.addEventListener('touchend', () => { state.isDragging = false; });
+
+        // 初始化啟動
+        window.addEventListener('resize', resizeCanvas);
+        window.onload = () => {
+            selectProblem(0);
+            resizeCanvas();
+        };
+    </script>
+</body>
+</html>
